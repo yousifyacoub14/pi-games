@@ -68,7 +68,7 @@
   #stage{
     flex:1 1 auto; display:flex; flex-direction:column;
     align-items:center; justify-content:center;
-    min-height:0; padding:0 8px; gap:14px;
+    min-height:0; padding:0; gap:14px;
   }
   #hint{
     font-size:12px; color:var(--muted); text-align:center; line-height:1.7;
@@ -393,8 +393,8 @@
     sl.translate(PAD, PAD);
 
     sl.save();
-    sl.shadowColor = 'rgba(110,160,235,.20)';
-    sl.shadowBlur = 26;
+    sl.shadowColor = 'rgba(110,160,235,.22)';
+    sl.shadowBlur = 14;
     rr(sl, -FRAME, -FRAME, panelW, panelW, panelRad);
     sl.fillStyle = '#0a1019';
     sl.fill();
@@ -402,8 +402,8 @@
 
     sl.save();
     sl.shadowColor = 'rgba(0,0,0,.85)';
-    sl.shadowBlur = 14;
-    sl.shadowOffsetY = 9;
+    sl.shadowBlur = 10;
+    sl.shadowOffsetY = 4;
     rr(sl, -FRAME, -FRAME, panelW, panelW, panelRad);
     sl.fillStyle = '#0a1019';
     sl.fill();
@@ -411,8 +411,8 @@
 
     sl.save();
     sl.shadowColor = 'rgba(0,0,0,.6)';
-    sl.shadowBlur = 10;
-    sl.shadowOffsetY = 5;
+    sl.shadowBlur = 8;
+    sl.shadowOffsetY = 3;
     rr(sl, -FRAME, trayY - FRAME, panelW, trayH + FRAME * 2, panelRad);
     sl.fillStyle = '#0a1019';
     sl.fill();
@@ -472,18 +472,19 @@
 
 
   function metricsFor(c) {
-    var F = Math.max(9, Math.round(c * 0.29));
-    var P = F + 12;
+    var F = Math.max(8, Math.round(c * 0.2));    // سُمك البرواز نفسه
+    var P = F + 4;                               // هامش الظل حوالين البرواز (كان F+12)
+    var PB = 10;                                 // مساحة زيادة تحت للظل
     var tc = Math.max(16, Math.round(c * 0.72));
     var tp = Math.round(c * 0.3);
     var th = tc * 3 + tp * 2;
     var bs = c * N;
-    var gy = Math.round(c * 0.5) + F * 2;
+    var gy = Math.round(c * 0.5) + F;
     var ty = bs + gy;
     return {
       cell: c, frame: F, pad: P, trayCell: tc, trayH: th, boardSize: bs,
       gapY: gy, trayY: ty, slotW: bs / PIECES_PER_TURN,
-      cw: bs + P * 2, ch: ty + th + F + P
+      cw: bs + P * 2, ch: ty + th + F + P + PB
     };
   }
 
@@ -493,11 +494,11 @@
     var hudH = hud.getBoundingClientRect().height || 74;
     var ctrlH = controls.getBoundingClientRect().height || 62;
     var hintH = hintEl ? hintEl.offsetHeight : 24;
-    var availW = Math.min(vw - 16, 560);
+    var availW = Math.min(vw - 4, 560);
     var availH = vh - hudH - ctrlH - hintH - 34;
 
-    var c = Math.floor(Math.min(availW / N, (availH - 26) / 13.0));
-    c = Math.max(20, c);
+    var c = Math.floor(Math.min(availW / N, availH / 11.3)) + 2;
+    c = Math.max(20, Math.min(64, c));
     var m = metricsFor(c);
     while (c > 20 && (m.cw > availW || m.ch > availH)) {
       c--;
@@ -1267,7 +1268,7 @@
     clickOverlay1: function () { overlayBtn.click(); },
     clickOverlay2: function () { overlayBtn2.click(); },
     geo: function () {
-      return { cell: cell, boardSize: boardSize, trayY: trayY, trayCell: trayCell, slotW: slotW, cw: cw, ch: ch, pad: PAD };
+      return { cell: cell, boardSize: boardSize, trayY: trayY, trayCell: trayCell, slotW: slotW, cw: cw, ch: ch, pad: PAD, frame: FRAME };
     },
     slot: function (i) { return slotBox(i); },
     setGrid: function (arr) { for (var i = 0; i < N * N; i++) grid[i] = arr[i] || 0; dirty = true; },
