@@ -133,6 +133,7 @@
   }
   .card-score .box span{ display:block; font-size:11px; color:var(--muted); margin-bottom:2px; }
   .card .btn{ width:100%; }
+  .card .btn + .btn{ margin-top:10px; }
   .card-score .box b{
     font-size:22px; font-variant-numeric:tabular-nums; direction:ltr; unicode-bidi:isolate;
   }
@@ -172,6 +173,7 @@
       <div class="box"><span>أفضل</span><b id="ovBest">0</b></div>
     </div>
     <button class="btn primary" id="overlayBtn" type="button">كمّل</button>
+    <button class="btn" id="overlayBtn2" type="button" style="display:none">لعبة جديدة</button>
   </div>
 </div>
 
@@ -184,6 +186,7 @@
      ========================================================= */
   var N = 8;
   var BEST_KEY = 'blockpuzzle.best.v1';
+  var SAVE_KEY = 'blockpuzzle.save.v1';
   var COLORS = ['#ff6b6b', '#4dabf7', '#51cf66', '#ffd43b', '#b197fc', '#ff922b'];
 
   // أشكال القطع: [الوزن, صفوف]
@@ -239,7 +242,7 @@
     [2,  ['..#', '.##', '###']]
   ];
 
-  var SHAPES = SHAPE_DEFS.map(function (def) {
+  var SHAPES = SHAPE_DEFS.map(function (def, idx) {
     var rows = def[1];
     var cells = [];
     for (var r = 0; r < rows.length; r++) {
@@ -249,7 +252,7 @@
     }
     var w = 0;
     for (var i = 0; i < rows.length; i++) w = Math.max(w, rows[i].length);
-    return { weight: def[0], cells: cells, w: w, h: rows.length, n: cells.length };
+    return { i: idx, weight: def[0], cells: cells, w: w, h: rows.length, n: cells.length };
   });
   var TOTAL_W = SHAPES.reduce(function (a, s) { return a + s.weight; }, 0);
 
@@ -279,6 +282,7 @@
   var overlaySub = document.getElementById('overlaySub');
   var overlayScore = document.getElementById('overlayScore');
   var overlayBtn = document.getElementById('overlayBtn');
+  var overlayBtn2 = document.getElementById('overlayBtn2');
   var ovScore = document.getElementById('ovScore');
   var ovBest = document.getElementById('ovBest');
 
@@ -293,6 +297,7 @@
   var best = 0;
   var combo = 0;
   var phase = 'play';                    // play | paused | over
+  var overlayMode = 'play';              // play | pause | over | resume
   var busy = false;                      // أثناء أنيميشن المسح
   var drag = null;
   var flyback = null;
@@ -630,6 +635,101 @@
     bestEl.textContent = fmt.format(best);
   }
 
+  /* =========================================================
+     حفظ اللعبة الجارية (localStorage)
+     ========================================================= */
+  function storageAvailable() {
+    try {
+      var k = '__bp_probe__';
+      localStorage.setItem(k, '1');
+      localStorage.removeItem(k);
+      return true;
+    } catch (e) { return false; }
+  }
+  var canStore = storageAvailable();
+
+  function saveState() {
+    if (!canStore) return;
+    if (phase === 'over') { clearState(); return; }
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify({
+        v: 1,
+        g: grid.join(''),
+        s: score,
+        cb: combo,
+        p: pieces.map(function (p) { return p ? { i: p.shape.i, c: p.color, u: p.used ? 1 : 0 } : null; })
+      }));
+    } catch (e) { /* التخزين مش متاح أو اتملى */ }
+  }
+
+  function clearState() {
+    if (!canStore) return;
+    try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* تجاهل */ }
+  }
+
+  function readState() {
+    if (!canStore) return null;
+    try {
+      var raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return null;
+      var d = JSON.parse(raw);
+      if (!d || d.v !== 1 || typeof d.g !== 'string' || d.g.length !== N * N) return null;
+      var g = new Uint8Array(N * N), filled = 0;
+      for (var i = 0; i < N * N; i++) {
+        var ch = d.g.charCodeAt(i) - 48;
+        if (ch < 0 || ch > COLORS.length) return null;
+        g[i] = ch;
+        if (ch) filled++;
+      }
+      var s = parseInt(d.s, 10);
+      if (!isFinite(s) || s < 0) s = 0;
+      if (!filled && !s) return null;              // مفيش حاجة تستاهل الاستكمال
+      if (!Array.isArray(d.p) || d.p.length !== PIECES_PER_TURN) return null;
+      var ps = [];
+      for (var j = 0; j < d.p.length; j++) {
+        var e = d.p[j];
+        if (!e || typeof e.i !== 'number' || !SHAPES[e.i]) return null;
+        ps.push({ shape: SHAPES[e.i], color: (e.c >= 1 && e.c <= COLORS.length) ? e.c : 1, used: !!e.u });
+      }
+      var cb = parseInt(d.cb, 10);
+      if (!isFinite(cb) || cb < 0) cb = 0;
+      return { grid: g, score: s, combo: cb, pieces: ps };
+    } catch (e) { return null; }
+  }
+
+  function applyState(st) {
+    for (var i = 0; i < N * N; i++) grid[i] = st.grid[i];
+    score = st.score;
+    combo = st.combo;
+    pieces = st.pieces;
+    clearing.length = 0;
+    popMap.clear();
+    cancelDrag();
+    busy = false;
+    phase = 'play';
+    scoreEl.textContent = fmt.format(score);
+    updateComboUI();
+    overlay.classList.add('hidden');
+    overlayBtn2.style.display = 'none';
+    if (pieces.every(function (p) { return !p || p.used; })) newTurn();
+    dirty = true;
+  }
+
+  function showResumePrompt(st) {
+    overlayMode = 'resume';
+    phase = 'paused';
+    overlayTitle.textContent = 'فيه لعبة محفوظة';
+    overlaySub.textContent = 'تحب تكمل من حيث ما وقفت؟';
+    overlayScore.style.display = 'flex';
+    ovScore.textContent = fmt.format(st.score);
+    ovBest.textContent = fmt.format(best);
+    overlayBtn.textContent = 'متابعة اللعبة';
+    overlayBtn2.textContent = 'لعبة جديدة';
+    overlayBtn2.style.display = '';
+    overlay.classList.remove('hidden');
+    dirty = true;
+  }
+
   function updateComboUI() {
     if (combo >= 2) {
       comboEl.textContent = 'كومبو ×' + combo;
@@ -712,6 +812,7 @@
     var allUsed = pieces.every(function (p) { return !p || p.used; });
     if (allUsed) newTurn();
     if (!hasAnyMove()) gameOver();
+    else saveState();
     dirty = true;
   }
 
@@ -723,13 +824,16 @@
 
   function gameOver() {
     phase = 'over';
+    overlayMode = 'over';
     cancelDrag();
+    clearState();
     overlayTitle.textContent = 'خلصت اللعبة';
     overlaySub.textContent = 'مفيش قطعة تنفع تتحط';
     overlayScore.style.display = 'flex';
     ovScore.textContent = fmt.format(score);
     ovBest.textContent = fmt.format(best);
     overlayBtn.textContent = 'من الأول';
+    overlayBtn2.style.display = 'none';
     overlay.classList.remove('hidden');
     vibrate([20, 60, 20]);
   }
@@ -743,16 +847,20 @@
     cancelDrag();
     busy = false;
     phase = 'play';
+    overlayMode = 'play';
     scoreEl.textContent = '0';
     updateComboUI();
     overlay.classList.add('hidden');
+    overlayBtn2.style.display = 'none';
     newTurn();
+    saveState();
     dirty = true;
   }
 
   function togglePause() {
     if (phase === 'play') {
       phase = 'paused';
+      overlayMode = 'pause';
       cancelDrag();
       overlayTitle.textContent = 'متوقف';
       overlaySub.textContent = 'خد نفسك وارجع';
@@ -1059,8 +1167,18 @@
     togglePause();
   });
   overlayBtn.addEventListener('click', function () {
-    if (phase === 'over') restart();
+    if (overlayMode === 'resume') {
+      overlay.classList.add('hidden');
+      overlayBtn2.style.display = 'none';
+      overlayMode = 'play';
+      phase = 'play';
+      dirty = true;
+    } else if (overlayMode === 'over') restart();
     else togglePause();
+  });
+  overlayBtn2.addEventListener('click', function () {
+    clearState();
+    restart();
   });
 
   /* =========================================================
@@ -1085,6 +1203,7 @@
     updateComboUI();
     newTurn();
     if (!hasAnyMove()) gameOver();
+    else saveState();
     dirty = true;
   }
   skipBtn.addEventListener('click', function () {
@@ -1105,7 +1224,9 @@
   function boot() {
     loadBest();
     layout();
-    restart();
+    var st = readState();
+    if (st) { applyState(st); showResumePrompt(st); }
+    else restart();
     requestAnimationFrame(tick);
   }
 
@@ -1125,10 +1246,26 @@
         phase: phase, score: score, best: best, combo: combo, busy: busy,
         grid: Array.prototype.slice.call(grid),
         pieces: pieces.map(function (p) {
-          return p ? { w: p.shape.w, h: p.shape.h, cells: p.shape.cells, color: p.color, used: p.used } : null;
+          return p ? { i: p.shape.i, w: p.shape.w, h: p.shape.h, cells: p.shape.cells, color: p.color, used: p.used } : null;
         })
       };
     },
+    save: function () { saveState(); },
+    saved: function () { return readState(); },
+    clearSaved: function () { clearState(); },
+    applySaved: function () { var st = readState(); if (!st) return false; applyState(st); return true; },
+    canStore: function () { return canStore; },
+    overlay: function () {
+      return {
+        mode: overlayMode,
+        hidden: overlay.classList.contains('hidden'),
+        title: overlayTitle.textContent,
+        btn1: overlayBtn.textContent,
+        btn2: overlayBtn2.style.display === 'none' ? null : overlayBtn2.textContent
+      };
+    },
+    clickOverlay1: function () { overlayBtn.click(); },
+    clickOverlay2: function () { overlayBtn2.click(); },
     geo: function () {
       return { cell: cell, boardSize: boardSize, trayY: trayY, trayCell: trayCell, slotW: slotW, cw: cw, ch: ch, pad: PAD };
     },
