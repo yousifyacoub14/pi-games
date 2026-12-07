@@ -137,20 +137,168 @@
   .card-score .box b{
     font-size:22px; font-variant-numeric:tabular-nums; direction:ltr; unicode-bidi:isolate;
   }
+
+  /* ---------- Pi SDK (شريط اسم المستخدم) ---------- */
+  #hud{ flex-direction:column; gap:4px; }
+  #hudRow{
+    display:flex; align-items:center; justify-content:space-between;
+    gap:10px; width:100%;
+  }
+  #pibar{
+    display:none; align-items:center; justify-content:center; gap:6px;
+    font-size:11px; line-height:1; color:var(--muted);
+    direction:ltr; unicode-bidi:isolate;
+    max-width:100%; overflow:hidden;
+  }
+  #pibar.on{ display:flex; }
+  #pi-dot{
+    width:7px; height:7px; border-radius:50%; background:#51cf66; flex:0 0 auto;
+    box-shadow:0 0 6px rgba(81,207,102,.7);
+  }
+  #pi-name{
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+    font-weight:600; color:var(--txt);
+  }
 </style>
+
+<!-- =========================================================
+     Pi SDK — كل الإعدادات من المكان الواحد ده
+     ========================================================= -->
+<script>
+  window.PI_CONFIG = {
+    /* معرّف التطبيق فى Pi Developer Portal (اختيارى).
+       مهم: نسخة الـSDK الحالية (2.0) مش بتاخد appId فى Pi.init — التطبيق
+       بيتعرّف من الـURL المسجّل فى البوابة. سايبينه هنا للرجوع ولباك-إند بعدين.
+       ممنوع نحط هنا أى API Key أو secret: أى حاجة فى الملف ده مكشوفة للزائر. */
+    appId: '',
+
+    version: '2.0',
+
+    /* 'auto' = true جوه sandbox.minepi.com أو localhost (Testnet)،
+       و false على الدومين الحقيقى جوه Pi Browser.
+       لو عايز تثبّتها: حط true أو false بدل 'auto'. */
+    sandbox: 'auto',
+
+    /* username بس — منطلبش scope اسمه payments، فمفيش أى دفع فى اللعبة. */
+    scopes: ['username'],
+
+    /* لو Pi ماردش خلال المدة دى، اللعبة بتكمل عادى من غير اسم المستخدم. */
+    authTimeoutMs: 12000
+  };
+</script>
+<!-- defer: الـSDK بيتحمّل فى الخلفية واللعبة بتبدأ فورًا من غيره -->
+<script src="https://sdk.minepi.com/pi-sdk.js" defer onerror="window.__piSdkFailed = true;"></script>
+<script type="module">
+(function () {
+  'use strict';
+
+  var cfg = window.PI_CONFIG || {};
+  var bar = document.getElementById('pibar');
+  var nameEl = document.getElementById('pi-name');
+  var dot = document.getElementById('pi-dot');
+
+  /* اللعبة كلها شغالة بدون أى حاجة من هنا. أى فشل = الشريط يفضل مخفى. */
+
+  function setBar(text) {
+    if (!bar || !nameEl) return;
+    nameEl.textContent = text;
+    if (dot) dot.style.background = '#51cf66';
+    if (!bar.classList.contains('on')) {
+      bar.classList.add('on');
+      /* السطر بياخد مكانه فوق الكانفس — نطلب من اللعبة تعيد حساب المقاسات */
+      window.dispatchEvent(new Event('resize'));
+    }
+  }
+
+  function autoSandbox() {
+    var h = (location.hostname || '').toLowerCase();
+    if (h === 'localhost' || h === '127.0.0.1' || h === '[::1]') return true;
+    if (h === 'sandbox.minepi.com' || /(^|\.)sandbox\.minepi\.com$/.test(h)) return true;
+    return false;
+  }
+
+  function withTimeout(promise, ms) {
+    return new Promise(function (resolve, reject) {
+      var t = setTimeout(function () { reject(new Error('pi-auth-timeout')); }, ms);
+      Promise.resolve(promise).then(
+        function (v) { clearTimeout(t); resolve(v); },
+        function (e) { clearTimeout(t); reject(e); }
+      );
+    });
+  }
+
+  function waitForPi(ms) {
+    return new Promise(function (resolve) {
+      var t0 = Date.now();
+      (function poll() {
+        if (window.Pi && typeof window.Pi.init === 'function') return resolve(true);
+        if (Date.now() - t0 > ms) return resolve(false);
+        setTimeout(poll, 100);
+      })();
+    });
+  }
+
+  /* مش بنعمل مدفوعات. لو الـSDK بلّغ عن دفعة ناقصة، بنحفظها ومش بنعمل حاجة. */
+  function onIncompletePaymentFound(payment) {
+    window.__piIncompletePayment = payment || null;
+  }
+
+  async function boot() {
+    if (window.__piSdkFailed) return;
+    var ready = await waitForPi(6000);
+    if (!ready) return;
+
+    var isSandbox = (cfg.sandbox === 'auto') ? autoSandbox() : !!cfg.sandbox;
+
+    try {
+      await window.Pi.init({ version: cfg.version || '2.0', sandbox: isSandbox });
+    } catch (e) {
+      window.__piInitError = String((e && e.message) || e);
+      return;
+    }
+
+    if (typeof window.Pi.authenticate !== 'function') return;
+
+    try {
+      var res = await withTimeout(
+        window.Pi.authenticate(cfg.scopes || ['username'], onIncompletePaymentFound),
+        cfg.authTimeoutMs || 12000
+      );
+      window.__piAuth = res || null;
+      var u = res && res.user ? res.user : null;
+      var label = '';
+      if (u && u.username) label = '@' + u.username;
+      else if (u && u.uid) label = 'Pi ✓';
+      if (label) setBar('Pi · ' + label);
+    } catch (e) {
+      /* متصفح عادى أو المستخدم رفض — اللعبة بتكمل زى ما هى */
+      window.__piAuthError = String((e && e.message) || e);
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot, { once: true });
+  } else {
+    boot();
+  }
+})();
+</script>
 </head>
 <body>
 
 <header id="hud">
-  <div class="stat">
-    <span class="lbl">النقاط</span>
-    <span class="val" id="score">0</span>
+  <div id="hudRow">
+    <div class="stat">
+      <span class="lbl">النقاط</span>
+      <span class="val" id="score">0</span>
+    </div>
+    <div id="combo">كومبو ×2</div>
+    <div class="stat">
+      <span class="lbl">أفضل</span>
+      <span class="val" id="best">0</span>
+    </div>
   </div>
-  <div id="combo">كومبو ×2</div>
-  <div class="stat">
-    <span class="lbl">أفضل</span>
-    <span class="val" id="best">0</span>
-  </div>
+  <div id="pibar"><span id="pi-dot"></span><span id="pi-name">Pi</span></div>
 </header>
 
 <main id="stage">
